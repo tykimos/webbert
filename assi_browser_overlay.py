@@ -92,6 +92,162 @@ class HighlightOverlay(QWidget):
         painter.drawEllipse(center, 4, 4)
 
 
+class InfoOverlay(QWidget):
+    """Draggable info overlay showing page and AI status."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint |
+                           Qt.WindowType.WindowStaysOnTopHint |
+                           Qt.WindowType.Tool)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+        # Dragging state
+        self.dragging = False
+        self.drag_position = QPoint()
+
+        # Main container
+        container = QWidget()
+        container.setStyleSheet("""
+            QWidget {
+                background-color: rgba(30, 30, 30, 220);
+                border-radius: 12px;
+                border: 2px solid rgba(100, 100, 255, 180);
+            }
+        """)
+
+        # Layout
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(15, 10, 15, 10)
+        layout.setSpacing(8)
+
+        # Title bar with drag handle
+        title_bar = QHBoxLayout()
+        title_label = QLabel("📊 WebBeart Info")
+        title_label.setStyleSheet("""
+            QLabel {
+                color: #ffffff;
+                font-size: 14px;
+                font-weight: bold;
+                background: transparent;
+            }
+        """)
+        title_bar.addWidget(title_label)
+        title_bar.addStretch()
+
+        # Close button
+        self.close_btn = QPushButton("✕")
+        self.close_btn.setFixedSize(24, 24)
+        self.close_btn.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(255, 80, 80, 180);
+                color: white;
+                border: none;
+                border-radius: 12px;
+                font-size: 12px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: rgba(255, 100, 100, 220);
+            }
+        """)
+        self.close_btn.clicked.connect(self.hide)
+        title_bar.addWidget(self.close_btn)
+
+        layout.addLayout(title_bar)
+
+        # Separator
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setStyleSheet("background-color: rgba(100, 100, 255, 100);")
+        separator.setFixedHeight(1)
+        layout.addWidget(separator)
+
+        # Info labels
+        label_style = """
+            QLabel {
+                color: #e0e0e0;
+                font-size: 12px;
+                background: transparent;
+                padding: 2px;
+            }
+        """
+
+        # Page info
+        self.url_label = QLabel("URL: -")
+        self.url_label.setStyleSheet(label_style)
+        self.url_label.setWordWrap(True)
+        layout.addWidget(self.url_label)
+
+        self.title_label = QLabel("제목: -")
+        self.title_label.setStyleSheet(label_style)
+        self.title_label.setWordWrap(True)
+        layout.addWidget(self.title_label)
+
+        # AI status
+        layout.addWidget(QLabel())  # Spacer
+
+        ai_header = QLabel("🤖 AI 상태")
+        ai_header.setStyleSheet("""
+            QLabel {
+                color: #6af;
+                font-size: 13px;
+                font-weight: bold;
+                background: transparent;
+            }
+        """)
+        layout.addWidget(ai_header)
+
+        self.conversation_label = QLabel("대화: 0건")
+        self.conversation_label.setStyleSheet(label_style)
+        layout.addWidget(self.conversation_label)
+
+        self.last_response_label = QLabel("마지막 응답: -")
+        self.last_response_label.setStyleSheet(label_style)
+        self.last_response_label.setWordWrap(True)
+        layout.addWidget(self.last_response_label)
+
+        # Main layout
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.addWidget(container)
+
+        # Set initial size and position
+        self.setFixedSize(400, 280)
+        self.hide()
+
+    def update_page_info(self, url, title):
+        """Update page information."""
+        self.url_label.setText(f"URL: {url[:60]}..." if len(url) > 60 else f"URL: {url}")
+        self.title_label.setText(f"제목: {title[:50]}..." if len(title) > 50 else f"제목: {title}")
+
+    def update_ai_status(self, conversation_count, last_response):
+        """Update AI status."""
+        self.conversation_label.setText(f"대화: {conversation_count}건")
+        truncated = last_response[:80] + "..." if len(last_response) > 80 else last_response
+        self.last_response_label.setText(f"마지막 응답: {truncated}")
+
+    def mousePressEvent(self, event):
+        """Handle mouse press for dragging."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.dragging = True
+            self.drag_position = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        """Handle mouse move for dragging."""
+        if self.dragging:
+            self.move(event.globalPosition().toPoint() - self.drag_position)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        """Handle mouse release."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.dragging = False
+            event.accept()
+
+
 class AIAssistant(QThread):
     """AI Assistant thread for processing requests."""
     
@@ -868,7 +1024,10 @@ class AssiBrowser(QMainWindow):
         
         # Create highlight overlays
         self.highlight_overlays = []
-        
+
+        # Create info overlay
+        self.info_overlay = InfoOverlay()
+
         # Set application style
         self.setStyleSheet("""
             QMainWindow {
@@ -1056,13 +1215,26 @@ class AssiBrowser(QMainWindow):
             }
         """)
         toolbar.addWidget(self.url_bar)
-        
+
+        # Info overlay toggle button
+        self.info_btn = QPushButton("📊")
+        self.info_btn.setStyleSheet(nav_style)
+        self.info_btn.setToolTip("정보 오버레이 표시/숨김 (F12)")
+        self.info_btn.clicked.connect(self.toggle_info_overlay)
+        toolbar.addWidget(self.info_btn)
+
     def setup_shortcuts(self):
         """Setup keyboard shortcuts."""
         reload_action = QAction(self)
         reload_action.setShortcut(QKeySequence("F5"))
         reload_action.triggered.connect(self.reload_page)
         self.addAction(reload_action)
+
+        # Info overlay toggle (F12)
+        info_overlay_action = QAction(self)
+        info_overlay_action.setShortcut(QKeySequence("F12"))
+        info_overlay_action.triggered.connect(self.toggle_info_overlay)
+        self.addAction(info_overlay_action)
         
     def navigate(self):
         """Navigate to URL from URL bar."""
@@ -1102,14 +1274,18 @@ class AssiBrowser(QMainWindow):
         if success:
             # Clear any existing highlights when page changes
             self.clear_highlights()
-            
+
             # Update navigation buttons
             self.back_btn.setEnabled(self.browser.history().canGoBack())
             self.forward_btn.setEnabled(self.browser.history().canGoForward())
-            
+
             # Get page content
             self.web_page.get_page_content()
-            
+
+            # Update info overlay if visible
+            if self.info_overlay.isVisible():
+                QTimer.singleShot(500, self.update_info_overlay)
+
             # Auto-analyze
             if self.current_url and "google.com" not in self.current_url:
                 QTimer.singleShot(2000, self.analyze_current_page)
@@ -1162,6 +1338,10 @@ class AssiBrowser(QMainWindow):
     def handle_ai_response(self, response):
         """Handle AI response."""
         self.chat_widget.add_ai_message(response)
+
+        # Update info overlay if visible
+        if self.info_overlay.isVisible():
+            self.update_info_overlay()
         
     def navigate_to_url(self, url):
         """Navigate to URL from AI command."""
@@ -1292,14 +1472,52 @@ class AssiBrowser(QMainWindow):
             # Store current selector and re-highlight
             # This would require storing the last selector used
             pass
-            
+
+    def toggle_info_overlay(self):
+        """Toggle info overlay visibility."""
+        if self.info_overlay.isVisible():
+            self.info_overlay.hide()
+        else:
+            # Position overlay at top-right of browser
+            browser_pos = self.browser.mapToGlobal(QPoint(0, 0))
+            overlay_x = browser_pos.x() + self.browser.width() - self.info_overlay.width() - 20
+            overlay_y = browser_pos.y() + 20
+
+            self.info_overlay.move(overlay_x, overlay_y)
+            self.info_overlay.show()
+            self.info_overlay.raise_()
+
+            # Update info immediately
+            self.update_info_overlay()
+
+    def update_info_overlay(self):
+        """Update info overlay with current page and AI status."""
+        # Update page info
+        self.info_overlay.update_page_info(self.current_url, self.current_title)
+
+        # Update AI status
+        conversation_count = len(self.ai_assistant.conversation_history)
+        last_response = "-"
+        if conversation_count > 0:
+            for msg in reversed(self.ai_assistant.conversation_history):
+                if msg["role"] == "assistant":
+                    last_response = msg["content"]
+                    break
+
+        self.info_overlay.update_ai_status(conversation_count, last_response)
+
     def closeEvent(self, event):
         """Clean up when closing."""
         # Clean up overlays
         for overlay in self.highlight_overlays:
             overlay.hide()
             overlay.deleteLater()
-        
+
+        # Clean up info overlay
+        if self.info_overlay:
+            self.info_overlay.hide()
+            self.info_overlay.deleteLater()
+
         self.ai_assistant.stop()
         self.ai_assistant.wait()
         event.accept()
